@@ -49,7 +49,9 @@
   .leaflet-container { font-family:inherit }
   [hidden] { display:none !important }
   /* one screen on big displays, stacked on small ones */
-  @media (min-width:1000px) { .dash { height:100vh } #map { min-height:0 } .col { overflow:hidden } details[open] { flex:1 } }
+  /* Desktop: opening the notes swaps the chart out and gives the notes the whole column. */
+  @media (min-width:1000px) { .dash { height:100vh } #map { min-height:0 } .col { overflow:hidden }
+    .col.about-open .chart-panel { display:none } .col.about-open .about-panel { flex:1 } .about-panel details[open] { flex:1; min-height:0 } }
   .grid > *, .col, .panel, .kpi { min-width:0 }
   @media (max-width:999px) { .grid { grid-template-columns:minmax(0,1fr) } .kpis { grid-template-columns:repeat(3,minmax(0,1fr)) } #map { min-height:420px }
     .chart-wrap { flex:none; height:320px } .col .panel { flex:none !important } .grid { flex:none } #map { flex:none; height:460px } .controls label { white-space:normal } }
@@ -98,13 +100,13 @@
       </div>
 
       <div class="col">
-        <div class="panel" style="flex:1">
+        <div class="panel chart-panel" style="flex:1">
           <h2>Crashes by time of day</h2>
           <div class="chart-wrap"><canvas id="chart"></canvas></div>
           <p class="note" id="partial-note"></p>
         </div>
-        <div class="panel">
-          <details>
+        <div class="panel about-panel">
+          <details id="about">
             <summary>About this data</summary>
             <ul>
               <li>Source: <a href="https://data.ca.gov/dataset/ccrs">California Crash Reporting System</a>, queried live. Boundary: City of San Diego <a href="https://data.sandiego.gov/datasets/gis-community-planning-districts/">community planning areas</a>.</li>
@@ -344,6 +346,14 @@
     heatLayer = L.heatLayer([], { radius: 18, blur: 20, maxZoom: 16, minOpacity: 0.3 });
   }
 
+  function wireAbout() {
+    const d = $("about"), col = d.closest(".col");
+    const sync = () => { col.classList.toggle("about-open", d.open); if (!d.open && chart) chart.resize(); };
+    d.addEventListener("toggle", sync);
+    if (location.hash === "#about") d.open = true;
+    sync();
+  }
+
   async function start() {
     setStatus("Loading…");
     try {
@@ -352,11 +362,12 @@
       const data = await loadAll();
       crashes = data.rows;
       statusEl.hidden = true; $("content").hidden = false;   // show first: Leaflet needs a sized container to fit bounds
-      if (!map) buildUI(data);
+      if (!map) { buildUI(data); wireAbout(); }
       const partialYear = Math.max(...data.loadedYears);
       const latest = crashes.length ? crashes.reduce((m, c) => c.date > m ? c.date : m, new Date(0)) : null;
       $("partial-note").textContent = `Time the crash was reported, in 3-hour blocks (12a = midnight to 3am). Each line is that year's share of crashes, so ${partialYear} (partial) lines up with the full years. Latest crash shown: ${latest ? latest.toLocaleDateString([], { dateStyle: "long" }) : "n/a"}.`;
       render();
+      requestAnimationFrame(() => chart && chart.resize());   // re-measure once the layout has settled
     } catch (e) {
       console.error(e);
       setStatus(`Couldn't load crash data (${e.message}). The California data portal may be down or slow.`, true, true);
