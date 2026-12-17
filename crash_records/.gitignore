@@ -1,0 +1,4 @@
+# Raw downloads / scratch exports
+raw/
+.ipynb_checkpoints/
+__pycache__/

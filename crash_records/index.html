@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Uptown San Diego Traffic Crashes, Past 5 Years</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@300;400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<style>
+  :root { --black:#000; --panel:#101010; --line:#2a2a2a; --slate:#778c8e; --green:#728c49; --dgreen:#426530; --olive:#606f2f;
+          --ink:#fff; --muted:#a8a8a8; --fatal:#d9362a; --injury:#e8890c; --pdo:#5b93c0; }
+  * { box-sizing:border-box }
+  html, body { height:100% }
+  body { margin:0; background:var(--black); color:var(--ink); font:300 15px/1.45 'Libre Franklin',system-ui,sans-serif }
+  a { color:var(--green) }
+  .dash { min-height:100%; overflow-x:hidden; padding:16px; display:flex; flex-direction:column; gap:16px }
+  #status { color:#fff; border-left:4px solid var(--green); padding:4px 0 4px 14px; font-size:16px }
+  #status.error { border-color:var(--fatal); color:#ff9b92 }
+  #status button { margin-left:12px; font:600 13px 'Libre Franklin',sans-serif; background:var(--green); color:#000; border:0; border-radius:999px; padding:7px 20px; cursor:pointer }
+  #content { display:flex; flex-direction:column; gap:16px; flex:1; min-height:0 }
+  /* kpi strip */
+  .kpis { display:grid; grid-template-columns:repeat(6,1fr); gap:16px }
+  .kpi { background:var(--panel); border-top:4px solid var(--dgreen); padding:12px 16px 12px }
+  .kpi b { display:block; font:800 clamp(30px,3.4vw,46px)/1 'Libre Franklin',sans-serif; letter-spacing:-.02em; color:var(--slate) }
+  .kpi span { display:block; margin-top:4px; font-size:13px; color:var(--muted) }
+  .kpi.hl b { color:var(--green) }
+  /* panels */
+  .grid { display:grid; grid-template-columns:minmax(0,1.65fr) minmax(0,1fr); gap:16px; flex:1; min-height:0 }
+  .panel { background:var(--panel); border-top:4px solid var(--dgreen); padding:14px 16px; display:flex; flex-direction:column; min-height:0 }
+  .col { display:flex; flex-direction:column; gap:16px; min-height:0 }
+  .panel h2 { font:800 13px 'Libre Franklin',sans-serif; letter-spacing:.14em; text-transform:uppercase; color:var(--green); margin:0 0 10px }
+  .controls { display:flex; flex-wrap:wrap; gap:6px 26px; margin-bottom:10px }
+  .controls fieldset { border:0; padding:0; margin:0; display:flex; flex-wrap:wrap; gap:2px 14px; align-items:center }
+  .controls legend { float:left; font-weight:800; margin-right:10px; padding:0; font-size:13px; color:var(--slate); text-transform:uppercase; letter-spacing:.08em }
+  .controls label { cursor:pointer; white-space:nowrap; font-weight:400; font-size:14px }
+  input { accent-color:#728c49 }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:3px }
+  #map { flex:1; min-height:380px; border-radius:0; background:#222 }
+  .note { font-size:12.5px; color:var(--muted); margin:8px 0 0 }
+  .chart-wrap { position:relative; flex:1; min-height:260px }
+  details { font-size:13.5px; color:#d0d0d0; overflow:auto }
+  details summary { cursor:pointer; font:800 13px 'Libre Franklin',sans-serif; letter-spacing:.14em; text-transform:uppercase; color:var(--green) }
+  details ul { padding-left:18px; margin:10px 0 0 } details li { margin-bottom:6px }
+  details code { font-size:.9em }
+  .leaflet-container { font-family:inherit }
+  [hidden] { display:none !important }
+  /* one screen on big displays, stacked on small ones */
+  @media (min-width:1000px) { .dash { height:100vh } #map { min-height:0 } .col { overflow:hidden } details[open] { flex:1 } }
+  .grid > *, .col, .panel, .kpi { min-width:0 }
+  @media (max-width:999px) { .grid { grid-template-columns:minmax(0,1fr) } .kpis { grid-template-columns:repeat(3,minmax(0,1fr)) } #map { min-height:420px }
+    .chart-wrap { flex:none; height:320px } .col .panel { flex:none !important } .grid { flex:none } #map { flex:none; height:460px } .controls label { white-space:normal } }
+  @media (max-width:520px) { .kpis { grid-template-columns:repeat(2,minmax(0,1fr)) } .dash { padding:10px } .controls { gap:6px 16px } }
+</style>
+</head>
+<body>
+<div class="dash">
+  <div id="status">Loading…</div>
+
+  <div id="content" hidden>
+    <div class="kpis">
+      <div class="kpi"><b id="k-total">–</b><span>crashes shown</span></div>
+      <div class="kpi"><b id="k-fatal">–</b><span>fatal crashes</span></div>
+      <div class="kpi"><b id="k-killed">–</b><span>people killed</span></div>
+      <div class="kpi"><b id="k-injured">–</b><span>people injured</span></div>
+      <div class="kpi hl"><b id="k-ped">–</b><span>involving pedestrians</span></div>
+      <div class="kpi hl"><b id="k-bike">–</b><span>involving bicyclists</span></div>
+    </div>
+
+    <div class="grid">
+      <div class="panel">
+        <h2>Uptown San Diego crashes</h2>
+        <div class="controls">
+          <fieldset id="f-year"><legend>Year</legend></fieldset>
+          <fieldset id="f-sev"><legend>Severity</legend>
+            <label><input type="checkbox" value="fatal" checked> <span class="dot" style="background:var(--fatal)"></span>Fatal</label>
+            <label><input type="checkbox" value="injury" checked> <span class="dot" style="background:var(--injury)"></span>Injury</label>
+            <label><input type="checkbox" value="pdo" checked> <span class="dot" style="background:var(--pdo)"></span>Property damage</label>
+          </fieldset>
+          <fieldset><legend>Who</legend>
+            <label><input type="checkbox" id="f-ped"> Pedestrian</label>
+            <label><input type="checkbox" id="f-bike"> Bicyclist</label>
+          </fieldset>
+          <fieldset id="f-layer"><legend>Layer</legend>
+            <label><input type="radio" name="layer" value="points"> Points</label>
+            <label><input type="radio" name="layer" value="heat" checked> Heatmap</label>
+          </fieldset>
+          <fieldset id="f-weight"><legend>Heat</legend>
+            <label><input type="radio" name="weight" value="severity" checked> By severity</label>
+            <label><input type="radio" name="weight" value="count"> Count</label>
+          </fieldset>
+        </div>
+        <div id="map" role="img" aria-label="Map of traffic crashes in Uptown San Diego"></div>
+        <p class="note"><span id="map-note"></span> City street crashes sit at the nearest intersection, so locations are approximate. Freeways excluded.</p>
+      </div>
+
+      <div class="col">
+        <div class="panel" style="flex:1">
+          <h2>Crashes by time of day</h2>
+          <div class="chart-wrap"><canvas id="chart"></canvas></div>
+          <p class="note" id="partial-note"></p>
+        </div>
+        <div class="panel">
+          <details>
+            <summary>About this data</summary>
+            <ul>
+              <li>Source: <a href="https://data.ca.gov/dataset/ccrs">California Crash Reporting System</a>, queried live. Boundary: City of San Diego <a href="https://data.sandiego.gov/datasets/gis-community-planning-districts/">community planning areas</a>.</li>
+              <li>Freeway and highway crashes are excluded (state freeway flag plus road names such as I-, SR-, Cabrillo).</li>
+              <li>Police-reported crashes only. Recent months may be incomplete, and the current year is partial.</li>
+              <li>San Diego Police crashes have no usable coordinates, so each is placed at the intersection of the two streets in the report (lookup rebuilt by <code>build_intersections.py</code>). Mid-block crashes appear at the nearest named intersection, dots are spread slightly, and crashes whose streets are missing or don't meet are left out, so counts may be understated.</li>
+              <li>Nearly all San Diego Police crashes here involve an injury or death, so property-damage-only crashes look largely missing. Not confirmed.</li>
+              <li>Severity: <i>fatal</i> if anyone was killed, <i>injury</i> if anyone was injured, otherwise <i>property damage</i>.</li>
+              <li>Pedestrian and bicyclist crashes are flagged from what the vehicle hit or was hit by. A cyclist in a crash coded "other motor vehicle" may be missed, so bicyclist counts may be understated.</li>
+            </ul>
+          </details>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const API = "https://data.ca.gov/api/3/action/";
+  const PACKAGE = "ccrs";
+  const YEARS_BACK = 5;                      // current year plus the four before it
+  const BBOX = { minLat: 32.7227, maxLat: 32.7661, minLon: -117.1942, maxLon: -117.1429 };  // Uptown extent, plus a hair
+  const CACHE_KEY = "uptown-crashes-v4";
+  const SDPD_NCIC = "3711";                  // San Diego Police: no coordinates in CCRS, located via data/intersections.json
+  const CACHE_MS = 24 * 60 * 60 * 1000;
+  const COLORS = () => { const s = getComputedStyle(document.documentElement);
+    return { fatal:s.getPropertyValue("--fatal").trim(), injury:s.getPropertyValue("--injury").trim(), pdo:s.getPropertyValue("--pdo").trim() }; };
+  const LABEL = { fatal:"Fatal", injury:"Injury", pdo:"Property damage only" };
+
+  const $ = id => document.getElementById(id);
+  const statusEl = $("status");
+  let crashes = [], boundary = null, intersections = null, map, pointLayer, heatLayer, chart;
+
+  function setStatus(msg, isError, retry) {
+    statusEl.hidden = false; statusEl.className = isError ? "error" : "";
+    statusEl.textContent = msg;
+    if (retry) { const b = document.createElement("button"); b.textContent = "Retry"; b.onclick = start; statusEl.append(b); }
+  }
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+
+  // --- point in polygon (ray casting) over GeoJSON Polygon rings -----------------------------
+  function inRing(x, y, ring) {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i], [xj, yj] = ring[j];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  }
+  function inPolygon(x, y, rings) {            // rings[0] outer, rest holes
+    if (!inRing(x, y, rings[0])) return false;
+    for (let k = 1; k < rings.length; k++) if (inRing(x, y, rings[k])) return false;
+    return true;
+  }
+  function polygonsOf(geom) { return geom.type === "MultiPolygon" ? geom.coordinates : [geom.coordinates]; }
+
+  // --- data loading -------------------------------------------------------------------------
+  async function getJSON(url) {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`${r.status} ${r.statusText} from ${new URL(url).host}`);
+    const j = await r.json();
+    if (j.success === false) throw new Error((j.error && j.error.message) || "API error");
+    return j;
+  }
+  async function findResources(years) {
+    const j = await getJSON(`${API}package_show?id=${PACKAGE}`);
+    const out = {};
+    for (const r of j.result.resources) {
+      const m = /^Crashes_(\d{4})$/.exec(r.name || "");
+      if (m && years.includes(+m[1]) && r.datastore_active) out[m[1]] = r.id;
+    }
+    return out;
+  }
+  const COLS = `"Collision Id" AS id, "Crash Date Time" AS dt, "Latitude" AS lat, "Longitude" AS lon,
+    "NumberKilled" AS killed, "NumberInjured" AS injured, "PrimaryRoad" AS r1, "SecondaryRoad" AS r2,
+    "MotorVehicleInvolvedWithDesc" AS withdesc, "PedestrianActionDesc" AS ped, "IsDeleted" AS del, "IsFreeway" AS fw, "NCIC Code" AS ncic`;
+  // GET, not POST: the portal answers browser POSTs with 403. The longest query here is ~4.5 KB of URL.
+  async function sql(query) {
+    const j = await getJSON(`${API}datastore_search_sql?sql=${encodeURIComponent(query)}`);
+    return j.result.records;
+  }
+  const quote = s => `'${String(s).replace(/'/g, "''")}'`;
+  async function fetchYear(year, resourceId) {
+    // CHP crashes carry coordinates: filter to the Uptown bounding box.
+    const chp = sql(`SELECT ${COLS} FROM "${resourceId}" WHERE "Latitude" BETWEEN ${BBOX.minLat} AND ${BBOX.maxLat}
+      AND "Longitude" BETWEEN ${BBOX.minLon} AND ${BBOX.maxLon} LIMIT 30000`);
+    // San Diego Police crashes have no coordinates: ask only for streets that appear in the Uptown lookup.
+    const streets = [...new Set(Object.keys(intersections).map(k => k.split("|")[0]))];
+    const sdpd = sql(`SELECT ${COLS} FROM "${resourceId}" WHERE "NCIC Code" = ${quote(SDPD_NCIC)}
+      AND "PrimaryRoad" IN (${streets.map(quote).join(",")}) LIMIT 30000`);
+    const [a, b] = await Promise.all([chp, sdpd]);
+    return a.concat(b);
+  }
+  // Freeways and highways are out of scope: street crashes only. CCRS flags most freeway crashes,
+  // but some are only identifiable by road name (I-5, SR-163 / Cabrillo Fwy, I-15, ...).
+  const FREEWAY_NAME = /\b(I-?\s?\d{1,3}|SR-?\s?\d{1,3}|STATE ROUTE|RT\.?\s?\d{1,3}|ROUTE \d{1,3}|CABRILLO|FREEWAY|FWY)\b/i;
+  function isFreeway(rec) { return rec.fw === "True" || FREEWAY_NAME.test(`${rec.r1 || ""} ${rec.r2 || ""}`); }
+
+  function normalise(rec, stats) {
+    if (rec.del === "True" || isFreeway(rec)) return null;
+    let lat = Number(rec.lat), lon = Number(rec.lon), approx = false;
+    if (rec.ncic === SDPD_NCIC) {
+      // SDPD coordinates in CCRS are missing or wrong: use the intersection of the two named streets.
+      const hit = intersections[`${rec.r1 ?? ""}|${rec.r2 ?? ""}`];
+      if (!hit) return null;
+      // Many crashes share an intersection: spread them by up to ~9 m, repeatably, so each stays visible.
+      const h = (Math.imul(+rec.id | 0, 2654435761) >>> 0) / 4294967296, h2 = (Math.imul((+rec.id | 0) ^ 0x9e3779b9, 2246822519) >>> 0) / 4294967296;
+      [lon, lat, approx] = [hit[0] + (h - 0.5) * 0.0002, hit[1] + (h2 - 0.5) * 0.00016, true];
+    } else {
+      if (!isFinite(lat) || !isFinite(lon) || lat === 0 || lon === 0) { stats.dropped++; return null; }
+      if (!polygonsOf(boundary.geometry).some(p => inPolygon(lon, lat, p))) return null;
+    }
+    const killed = +rec.killed || 0, injured = +rec.injured || 0;
+    const w = (rec.withdesc || "").toUpperCase(), p = (rec.ped || "").toUpperCase();
+    return { id: rec.id, date: new Date(rec.dt), year: +String(rec.dt).slice(0, 4), lat, lon, killed, injured,
+      severity: killed > 0 ? "fatal" : injured > 0 ? "injury" : "pdo",
+      ped: w === "PEDESTRIAN" || (p !== "" && !p.startsWith("NO PEDESTRIAN")),
+      bike: w === "BICYCLE",
+      r1: rec.r1, r2: rec.r2, approx };
+  }
+  async function loadAll() {
+    const now = new Date().getFullYear(), years = Array.from({ length: YEARS_BACK }, (_, i) => now - YEARS_BACK + 1 + i);
+    const cached = readCache(years);
+    if (cached) return cached;
+
+    setStatus("Finding crash tables on data.ca.gov…");
+    const res = await findResources(years);
+    const have = years.filter(y => res[y]);
+    if (!have.length) throw new Error("No CCRS crash tables found for the requested years");
+    const stats = { dropped: 0, rawYears: have };
+    let done = 0;
+    const perYear = await Promise.all(have.map(async y => {
+      const recs = await fetchYear(y, res[y]);
+      setStatus(`Loaded ${++done} of ${have.length} years…`);
+      return recs;
+    }));
+    const seen = new Set(), rows = [];
+    for (const recs of perYear) for (const r of recs) {
+      if (seen.has(r.id)) continue; seen.add(r.id);
+      const c = normalise(r, stats); if (c) rows.push(c);
+    }
+    const result = { rows, dropped: stats.dropped, years, loadedYears: have, at: Date.now() };
+    writeCache(result);
+    return result;
+  }
+  function readCache(years) {
+    try {
+      const c = JSON.parse(localStorage.getItem(CACHE_KEY));
+      if (!c || Date.now() - c.at > CACHE_MS || c.years.join() !== years.join()) return null;
+      c.rows.forEach(r => r.date = new Date(r.date));
+      return c;
+    } catch { return null; }
+  }
+  function writeCache(c) { try { localStorage.setItem(CACHE_KEY, JSON.stringify(c)); } catch { /* quota: fine */ } }
+
+  // --- filters / rendering ------------------------------------------------------------------
+  function filtered() {
+    const years = new Set([...document.querySelectorAll("#f-year input:checked")].map(i => +i.value));
+    const sev = new Set([...document.querySelectorAll("#f-sev input:checked")].map(i => i.value));
+    // Neither box ticked: all crashes. Otherwise crashes involving any ticked group.
+    const pedOn = $("f-ped").checked, bikeOn = $("f-bike").checked;
+    return crashes.filter(c => years.has(c.year) && sev.has(c.severity) && (!(pedOn || bikeOn) || (pedOn && c.ped) || (bikeOn && c.bike)));
+  }
+  function render() {
+    const rows = filtered(), col = COLORS();
+    $("k-total").textContent = rows.length.toLocaleString();
+    $("k-fatal").textContent = rows.filter(c => c.severity === "fatal").length.toLocaleString();
+    $("k-killed").textContent = rows.reduce((s, c) => s + c.killed, 0).toLocaleString();
+    $("k-injured").textContent = rows.reduce((s, c) => s + c.injured, 0).toLocaleString();
+    $("k-ped").textContent = rows.filter(c => c.ped).length.toLocaleString();
+    $("k-bike").textContent = rows.filter(c => c.bike).length.toLocaleString();
+
+    pointLayer.clearLayers();
+    for (const c of rows) {
+      const m = L.circleMarker([c.lat, c.lon], { radius: c.severity === "fatal" ? 8 : c.severity === "injury" ? 5 : 3.5,
+        color: "#fff", weight: c.severity === "pdo" ? 0.5 : 1, fillColor: col[c.severity], fillOpacity: 0.85 });
+      m.bindPopup(() => {
+        const d = c.date.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+        const where = [c.r1, c.r2].filter(Boolean).map(esc).join(" &amp; ");
+        return `<b>${LABEL[c.severity]}</b><br>${esc(d)}<br>${where}<br>${c.killed} killed, ${c.injured} injured${c.ped ? "<br>Pedestrian involved" : ""}${c.bike ? "<br>Bicyclist involved" : ""}${c.approx ? "<br><i>Placed at the intersection (approximate)</i>" : ""}`;
+      });
+      pointLayer.addLayer(m);
+    }
+    const byCount = document.querySelector('input[name="weight"]:checked').value === "count";
+    heatLayer.setLatLngs(rows.map(c => [c.lat, c.lon, byCount ? 0.5 : c.severity === "fatal" ? 1 : c.severity === "injury" ? 0.5 : 0.2]));
+    applyLayer();
+    drawChart(rows);
+    $("map-note").textContent = `${rows.length.toLocaleString()} crashes shown. Click a point for details.`;
+  }
+  function applyLayer() {
+    const heat = document.querySelector('input[name="layer"]:checked').value === "heat";
+    $("f-weight").hidden = !heat;
+    if (heat) { map.removeLayer(pointLayer); heatLayer.addTo(map); } else { map.removeLayer(heatLayer); pointLayer.addTo(map); }
+  }
+  // 3-hour blocks: a year has only ~110 crashes here, so hourly counts are too noisy to read.
+  const BLOCKS = ["12a", "3a", "6a", "9a", "12p", "3p", "6p", "9p"];   // each point is the 3-hour block starting at that time
+  const YEAR_COLORS = ["#778c8e", "#b2b2b2", "#e0b84a", "#8fb85a"];   // older years; the latest year is drawn in white
+  function drawChart(rows) {
+    const years = [...new Set(crashes.map(c => c.year))].sort(), last = years[years.length - 1];
+    const ds = years.map((y, i) => {
+      const isLast = y === last, color = isLast ? "#ffffff" : YEAR_COLORS[i % YEAR_COLORS.length];
+      const mine = rows.filter(c => c.year === y), n = mine.length || 1;
+      // Share of that year's crashes, so a partial year is comparable with full ones.
+      const data = BLOCKS.map((_, k) => +(100 * mine.filter(c => Math.floor(c.date.getHours() / 3) === k).length / n).toFixed(1));
+      return { label: String(y), data, borderColor: color, backgroundColor: color, borderWidth: isLast ? 3.5 : 2,
+               cubicInterpolationMode: "monotone", pointRadius: isLast ? 4 : 3, pointHoverRadius: 6,
+               hidden: !document.querySelector(`#f-year input[value="${y}"]`)?.checked };
+    });
+    const txt = "#d0d0d0", grid = "#2a2a2a";
+    if (chart) chart.destroy();
+    chart = new Chart($("chart"), { type: "line", data: { labels: BLOCKS, datasets: ds },
+      options: { maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
+        scales: { x: { ticks: { color: txt, maxRotation: 0, autoSkip: false }, grid: { color: grid } },
+                  y: { beginAtZero: true, title: { display: true, text: "% of the year's crashes", color: txt },
+                       ticks: { color: txt, callback: v => v + "%" }, grid: { color: grid } } },
+        plugins: { legend: { labels: { color: txt, boxWidth: 14, usePointStyle: true } },
+                   tooltip: { callbacks: { label: c => `${c.dataset.label}: ${c.parsed.y}%` } } } } });
+  }
+
+  function buildUI(data) {
+    const yf = $("f-year");
+    for (const y of data.years.filter(y => data.loadedYears.includes(y))) {
+      const l = document.createElement("label"), i = document.createElement("input");
+      i.type = "checkbox"; i.value = y; i.checked = true;
+      l.append(i, ` ${y}`); yf.append(l);
+    }
+    document.querySelectorAll(".controls input").forEach(i => i.addEventListener("change", render));
+
+    map = L.map("map", { preferCanvas: true, zoomSnap: 0.25 });
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
+    const outline = L.geoJSON(boundary, { style: { color: "#2f5d8a", weight: 2.5, fill: false, dashArray: "6 4" } }).addTo(map);
+    map.fitBounds(outline.getBounds());
+    pointLayer = L.layerGroup().addTo(map);
+    heatLayer = L.heatLayer([], { radius: 18, blur: 20, maxZoom: 16, minOpacity: 0.3 });
+  }
+
+  async function start() {
+    setStatus("Loading…");
+    try {
+      if (!boundary) boundary = (await getJSON("data/uptown_boundary.geojson")).features[0];
+      if (!intersections) intersections = await getJSON("data/intersections.json");
+      const data = await loadAll();
+      crashes = data.rows;
+      statusEl.hidden = true; $("content").hidden = false;   // show first: Leaflet needs a sized container to fit bounds
+      if (!map) buildUI(data);
+      const partialYear = Math.max(...data.loadedYears);
+      const latest = crashes.length ? crashes.reduce((m, c) => c.date > m ? c.date : m, new Date(0)) : null;
+      $("partial-note").textContent = `Time the crash was reported, in 3-hour blocks (12a = midnight to 3am). Each line is that year's share of crashes, so ${partialYear} (partial) lines up with the full years. Latest crash shown: ${latest ? latest.toLocaleDateString([], { dateStyle: "long" }) : "n/a"}.`;
+      render();
+    } catch (e) {
+      console.error(e);
+      setStatus(`Couldn't load crash data (${e.message}). The California data portal may be down or slow.`, true, true);
+    }
+  }
+  start();
+})();
+</script>
+</body>
+</html>
